@@ -11,3 +11,7 @@
 SpotifyRadio-install.json
 SpotifyAudioRouteRecovery.ini
 game-dir.txt
+
+/installer/dist/
+/installer/build-*/
+/installer/verification-*/

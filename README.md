@@ -1,8 +1,19 @@
 # Spotify Radio for LARP
 
-**v1.1.2 pre-release · Windows x64 · Alex Guale Muñoz**
+**v1.1.3 pre-release · Windows x64 · Alex Guale Muñoz**
 
 Listen to Spotify desktop through the game's native radio selector. This pre-release uses the WKTT slot for Spotify Radio. Music plays in stereo inside the cabin and follows the vehicle outside, with directional audio and distance attenuation.
+
+## Graphical installer
+
+Download and extract `SpotifyRadio-v1.1.3-pre-release.zip`. Open
+`SpotifyRadioSetup-experimental.exe` from the extracted folder with LARP closed.
+The installer provides English and Spanish controls for install, update, audio setup,
+diagnostics, and uninstall. Node.js is bundled privately and requires no separate installation.
+
+[Step-by-step instructions in English and Spanish](INSTALL.txt) · [Installer source](installer/)
+
+The command-line instructions below describe the retained v1.1.2 package.
 
 ## What's new in v1.1.2
 
