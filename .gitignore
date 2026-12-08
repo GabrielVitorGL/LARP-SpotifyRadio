@@ -1,0 +1,13 @@
+/build/
+/mods/
+*.log
+*.tmp
+*.obj
+*.pdb
+*.zip
+*.rpf
+*.ttpf
+*.bak
+SpotifyRadio-install.json
+SpotifyAudioRouteRecovery.ini
+game-dir.txt
