@@ -1,4 +1,4 @@
-SPOTIFY RADIO FOR LARP — v1.1.1-pre-release
+SPOTIFY RADIO FOR LARP — v1.1.2-pre-release
 Alex Guale Muñoz
 
 ENGLISH
@@ -14,6 +14,7 @@ Install
       node .\Install.mjs install "YOUR_LARP_FOLDER"
    If game-dir.txt is missing or points elsewhere, give the game folder too:
       node .\Install.mjs install "YOUR_LARP_FOLDER" "YOUR_GAME_FOLDER"
+   Use the LARP root for every command, even if ViceHook is in bin\mods.
    Keep the extracted folder so you can run setup and uninstall later.
 
 Set up Spotify
@@ -25,9 +26,10 @@ Set up Spotify
    being different from the default does not mean that it is silent.
 3. With LARP closed, verify that the song advances in Spotify and you cannot hear
    its direct output. If you can hear it, choose a different endpoint.
-4. Still with Spotify playing, run this from the extracted folder:
+4. Keep Spotify playing and LARP closed. Run this from the extracted folder:
       node .\Install.mjs audio "YOUR_LARP_FOLDER"
    The helper finds the assigned endpoint and records it for this installation.
+   If setup reports that LARP or a helper is running, close it and retry.
    Repeat this step if you change Spotify's alternate output. Start LARP and
    select Spotify Radio in the WKTT slot.
 
@@ -52,10 +54,10 @@ Volume and troubleshooting
   output and leaves Spotify's direct playback to Windows.
 - Title or artist stale after a track change? Switch to another station, then return to Spotify Radio.
 
-Update from v1.1.0 or a prior v1.1.1 experimental
+Update from v1.1.0 or v1.1.1
 Close LARP. From the extracted package, run:
       node .\Install.mjs update "YOUR_LARP_FOLDER"
-The new zSpotifyRadioTrial.dll must be next to ViceHook.dll in mods.
+The new zSpotifyRadioTrial.dll must be next to ViceHook.dll in mods or bin\mods.
 The updater verifies the installed plugin and preserves your INI and game resources.
 
 Uninstall
@@ -92,6 +94,7 @@ Instalar
       node .\Install.mjs install "CARPETA_DE_LARP"
    Si falta game-dir.txt o apunta a otro sitio, añade la carpeta del juego:
       node .\Install.mjs install "CARPETA_DE_LARP" "CARPETA_DEL_JUEGO"
+   Usa la carpeta raíz de LARP en todos los comandos, incluso si ViceHook está en bin\mods.
    Conserva la carpeta extraída para configurar el audio y desinstalar.
 
 Configurar Spotify
@@ -130,10 +133,10 @@ Volumen y problemas comunes
   espacial y Windows conserva la reproducción directa.
 - Si el título o el artista queda desactualizado, cambia de emisora y vuelve a Spotify Radio.
 
-Actualizar desde v1.1.0 o una experimental anterior de v1.1.1
+Actualizar desde v1.1.0 o v1.1.1
 Cierra LARP. Desde la carpeta del paquete extraído, ejecuta:
       node .\Install.mjs update "CARPETA_DE_LARP"
-El nuevo zSpotifyRadioTrial.dll debe estar junto a ViceHook.dll en mods.
+El nuevo zSpotifyRadioTrial.dll debe estar junto a ViceHook.dll en mods o bin\mods.
 El instalador verifica el DLL instalado y conserva el INI y los recursos del juego.
 
 Desinstalar
@@ -148,6 +151,7 @@ Desinstalar
    Predeterminado o a su valor anterior. Conserva el resto de salidas y ajustes.
 
 Limitaciones de la pre-release
+- Si el comando audio detecta LARP o un auxiliar abierto, cierra ese proceso y vuelve a ejecutarlo con Spotify reproduciendo.
 - Queda pendiente confirmar externamente la corrección del error 126 de Windows.
 - Se probaron español, inglés, italiano y francés. Spotify de Microsoft Store y SteelSeries Sonar se probaron externamente.
 - Reutiliza WKTT.
@@ -160,3 +164,6 @@ Limitaciones de la pre-release
 Credits / Créditos
 LARP, ViceHook, Microsoft WASAPI, XAudio2 and GSMTC, SixNG, Xbox-Radio-Modding
 and EarTrumpet's app-routing research. Mod license: GPL-3.0-or-later.
+
+Special thanks to Procyron for reporting these issues and testing the fixes.
+Gracias a Procyron por reportar los errores y validar las correcciones.

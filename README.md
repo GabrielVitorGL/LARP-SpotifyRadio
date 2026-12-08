@@ -1,8 +1,14 @@
 # Spotify Radio for LARP
 
-**v1.1.1 pre-release · Windows x64 · Alex Guale Muñoz**
+**v1.1.2 pre-release · Windows x64 · Alex Guale Muñoz**
 
 Listen to Spotify desktop through the game's native radio selector. This pre-release uses the WKTT slot for Spotify Radio. Music plays in stereo inside the cabin and follows the vehicle outside, with directional audio and distance attenuation.
+
+## What's new in v1.1.2
+
+- The installer supports `mods` and `bin/mods` when ViceHook is installed there. Pass the LARP root to each command.
+- The metadata helper recognizes both layouts while validating `larp.exe` and the shared memory signature.
+- Audio setup and uninstall can run without ViceHook. Audio setup names any running LARP or helper process that must be closed before retrying.
 
 ## What's new in v1.1.1
 
@@ -31,7 +37,7 @@ The release provides the mod binaries, configuration, installer and uninstaller,
 
 ## Install
 
-1. Download `SpotifyRadio-v1.1.1-pre-release.zip` and extract it into a new folder.
+1. Download `SpotifyRadio-v1.1.2-pre-release.zip` and extract it into a new folder.
 2. Close LARP and open PowerShell in the extracted folder. Install the mod using the path to your LARP folder.
 
    ```powershell
@@ -50,7 +56,7 @@ The release provides the mod binaries, configuration, installer and uninstaller,
 
 See [README.txt](README.txt) for the automatic routing option, troubleshooting and the Spanish instructions.
 
-## Update from v1.1.0
+## Update from v1.1.0 or v1.1.1
 
 Close LARP and run the following from the extracted package:
 
@@ -58,7 +64,7 @@ Close LARP and run the following from the extracted package:
 node .\Install.mjs update "YOUR_LARP_FOLDER"
 ```
 
-The updater verifies the old Spotify Radio binaries and replaces the managed plugin with `zSpotifyRadioTrial.dll`. Keep it in the same `mods` folder as `ViceHook.dll` so LARP loads ViceHook first. The update preserves your INI and installed game resources.
+The updater verifies the old Spotify Radio binaries and replaces the managed plugin with `zSpotifyRadioTrial.dll`. Keep it in the same `mods` or `bin/mods` folder as `ViceHook.dll` so LARP loads ViceHook first. The update preserves your INI and installed game resources.
 
 ## Uninstall
 
@@ -83,9 +89,22 @@ The uninstaller verifies and restores the two game resources. If you changed Spo
 
 Run `build.cmd` with the Visual Studio desktop C++ tools and a Windows SDK that includes Union Metadata. The script uses the Windows .NET Framework C# compiler for the GSMTC helper and builds the mod files in `build/mods`.
 
+## Instalación y actualización en español
+
+Descarga el ZIP v1.1.2, extráelo y abre PowerShell en la carpeta extraída. Usa la carpeta raíz de LARP, aunque ViceHook esté en `bin/mods`. Cierra LARP y espera a que terminen sus auxiliares.
+
+```powershell
+node .\Install.mjs install "CARPETA_DE_LARP"
+node .\Install.mjs update "CARPETA_DE_LARP"
+node .\Install.mjs audio "CARPETA_DE_LARP"
+node .\Install.mjs uninstall "CARPETA_DE_LARP"
+```
+
+Usa `install` para una instalación nueva o `update` si ya tienes v1.1.1. Para `audio`, deja Spotify reproduciendo en una salida alternativa silenciosa y LARP cerrado. Usa `uninstall` para retirar el mod y restaurar los recursos originales. El archivo [README.txt](README.txt) incluye los pasos completos y la solución de problemas.
+
 ## Credits and license
 
-Special thanks to **Lana** for external testing and technical findings.
+Special thanks to **Procyron** for reporting the layout and setup problems and verifying the fixes in-game, including audio. Thanks to **Lana** for external testing and technical findings.
 
 LarpCity provides the runtime and mod loader. ViceHook provides game integration. Windows provides WASAPI, XAudio2 and GSMTC. SixNG and Xbox-Radio-Modding were references for the texture format. EarTrumpet's research documents the per-application routing interfaces.
 

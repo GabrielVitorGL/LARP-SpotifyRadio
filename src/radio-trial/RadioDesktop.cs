@@ -271,7 +271,29 @@ internal static class RadioDesktop {
         catch(ObjectDisposedException) { }
     }
 
+    static bool MatchesLarpLayout(string helperFolder, string executable) {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(executable));
+        if (!String.Equals(Path.GetFileName(executable), "larp.exe", StringComparison.OrdinalIgnoreCase))
+            return false;
+        string mods = Path.GetFullPath(helperFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (String.Equals(mods, Path.Combine(directory, "mods"), StringComparison.OrdinalIgnoreCase))
+            return true;
+        var parent = Directory.GetParent(directory);
+        return parent != null && String.Equals(Path.GetFileName(directory), "bin", StringComparison.OrdinalIgnoreCase) &&
+               String.Equals(mods, Path.Combine(parent.FullName, "mods"), StringComparison.OrdinalIgnoreCase);
+    }
+
     static int SelfTest() {
+        string root = Path.GetFullPath("Test LARP");
+        string bin = Path.Combine(root, "bin");
+        string executable = Path.Combine(bin, "larp.exe");
+        if (!MatchesLarpLayout(Path.Combine(root, "mods"), executable) ||
+            !MatchesLarpLayout(Path.Combine(bin, "mods") + Path.DirectorySeparatorChar, executable) ||
+            !MatchesLarpLayout(Path.Combine(root, "mods"), Path.Combine(root, "larp.exe")) ||
+            MatchesLarpLayout(Path.Combine(root, "other", "mods"), executable) ||
+            MatchesLarpLayout(Path.Combine(bin, "mods"), Path.Combine(bin, "other.exe")) ||
+            MatchesLarpLayout(Path.Combine(bin, "mods"), Path.Combine(root, "other", "bin", "larp.exe")))
+            return 15;
         if(!SpotifyMetadataSource("SpotifyAB.SpotifyMusic_random!Spotify") ||
            !SpotifyMetadataSource(@"C:\Apps\Spotify.exe") ||
            !SpotifyMetadataSource("Spotify.Spotify") ||
@@ -304,7 +326,6 @@ internal static class RadioDesktop {
         int pid;
         if(args.Length!=1||!Int32.TryParse(args[0],out pid)||pid<=0)return 2;
         string folder=AppDomain.CurrentDomain.BaseDirectory;
-        string expected=Path.GetFullPath(Path.Combine(folder,"..","bin","larp.exe"));
         string name=@"Local\LarpSpotifyRadio-"+pid;
         try {
             using(var game=Process.GetProcessById(pid)) {
@@ -312,8 +333,8 @@ internal static class RadioDesktop {
                     log=output;
                     output.AutoFlush=true;
                     try {
-                        if(!String.Equals(game.MainModule.FileName,expected,StringComparison.OrdinalIgnoreCase)) {
-                            Note("Bridge rejected: parent executable does not match the expected LARP installation layout.");
+                        if(!MatchesLarpLayout(folder,game.MainModule.FileName)) {
+                            Note("Bridge rejected: SpotifyRadioMetadata.exe must be in mods beside larp.exe or in the installation root mods when larp.exe is in bin.");
                             return 3;
                         }
                         using(var map=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.Read))
