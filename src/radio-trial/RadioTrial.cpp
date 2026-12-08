@@ -477,6 +477,7 @@ void trial() {
         const bool cinematic = audible && canReadCinematic && (call(cinematicNative) & 0xff) != 0;
         publishSpatial(*spatial, gain, seated, dialogue, cinematic, receiverOff);
         if (bridge) {
+            metadata_preview::diagnosticSelected.store(selected, std::memory_order_relaxed);
             metadata_preview::queueTrackChange(*bridge, selected && seated && !receiverOff);
             const bool active = gain.left > 0 || gain.right > 0;
             InterlockedExchange(&bridge->active, active ? 1 : 0);

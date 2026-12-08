@@ -12,6 +12,7 @@ constexpr uint32_t rawProperty = 0x6844ca32;
 constexpr uint32_t styleProperty = 0xb90f95b4;
 // The prefab binds this style to the false branch of _isAudioEnabled.
 constexpr uint32_t radioOffStyle = 0x44fe7615;
+constexpr char spotifyLabel[] = "Spotify Radio";
 using Update = void (*)(uintptr_t, const uint32_t*);
 using SetRaw = void (*)(uintptr_t, const char*);
 
@@ -26,6 +27,29 @@ thread_local bool settingText = false;
 thread_local bool spotifyBatch = false;
 thread_local ULONGLONG labelTime = 0;
 thread_local bool offInBatch = false;
+std::atomic<bool> diagnosticSelected{false};
+
+enum class UiEvent {
+    Label, LabelMismatch, TitleBatch, ArtistBatch, TitleOff, ArtistOff,
+    TitleMissing, ArtistMissing, TitleApplied, ArtistApplied,
+    LayoutSeen, LayoutRegistry, LayoutLabel, LayoutWidgets, LayoutMetadata, Count
+};
+
+void traceUi(UiEvent event, LONG sequence, const char* detail, int size = -1, int accepted = -1) {
+    static thread_local std::array<LONG, static_cast<size_t>(UiEvent::Count)> last{};
+    auto& entry = last[static_cast<size_t>(event)];
+    if (entry == sequence + 1) return;
+    entry = sequence + 1;
+    char line[180]{};
+    std::snprintf(line, sizeof(line), "[SpotifyMetadataDiag] UI seq=%ld %s bytes=%d accepted=%d",
+        sequence, detail, size, accepted);
+    logLine(line);
+}
+
+LONG bridgeSequence() {
+    const auto* bridge = desktop.load(std::memory_order_acquire);
+    return bridge ? bridge->sequence : 0;
+}
 
 bool rawEquals(uintptr_t widget, const char* expected, bool ignoreCase = false) {
     uintptr_t raw = 0;
@@ -40,7 +64,20 @@ bool rawEquals(uintptr_t widget, const char* expected, bool ignoreCase = false) 
     }
 }
 
-bool readMetadata(bool isTitle, char (&value)[textCapacity], LONG expected = 0) {
+bool isStockWkttLabel(uintptr_t widget) {
+    // The two WKTT localization keys resolve to these distinct strings
+    // across the supported executable's 13 language tables.
+    constexpr const char* labels[]{
+        "WKTT", "NSLV", "WKTT (Sabemos la verdad)", "~fo|FontName=$font7~WKTT~fo~",
+        u8"\u6d1e\u82e5\u89c2\u706b", u8"\u771f\u76f8\u5927\u63ed\u79d8",
+    };
+    for (const auto* label : labels) {
+        if (rawEquals(widget, label, true)) return true;
+    }
+    return false;
+}
+
+bool readMetadata(bool isTitle, char (&value)[textCapacity], LONG expected = 0, LONG* readSequence = nullptr) {
     const DesktopBridge* bridge = desktop.load(std::memory_order_acquire);
     if (!bridge) return false;
     const LONG sequence = bridge->sequence;
@@ -51,7 +88,9 @@ bool readMetadata(bool isTitle, char (&value)[textCapacity], LONG expected = 0) 
     std::memcpy(value, isTitle ? bridge->title : bridge->artist, length);
     value[length] = '\0';
     MemoryBarrier();
-    return bridge->sequence == sequence;
+    if (bridge->sequence != sequence) return false;
+    if (readSequence) *readSequence = sequence;
+    return true;
 }
 
 void reportOnce(LONG bit, const char* message) {
@@ -86,11 +125,16 @@ void update(uintptr_t widget, const uint32_t* property) {
         return;
     }
 
-    if (name == mediaTitle && *property == rawProperty) {
-        spotifyBatch = rawEquals(widget, "Spotify Radio", true);
+    const bool stationNameUpdate = name == mediaTitle && *property == rawProperty;
+    const bool replaceLabel = stationNameUpdate && isStockWkttLabel(widget);
+    if (stationNameUpdate) {
+        spotifyBatch = replaceLabel || rawEquals(widget, spotifyLabel, true);
         labelTime = GetTickCount64();
         offInBatch = false;
         if (spotifyBatch) reportOnce(1, "[SpotifyMetadataPreview] Native Spotify Radio label observed.");
+        if (spotifyBatch) traceUi(UiEvent::Label, bridgeSequence(), replaceLabel ? "WKTT label matched" : "Spotify label matched");
+        else if (diagnosticSelected.load(std::memory_order_relaxed))
+            traceUi(UiEvent::LabelMismatch, bridgeSequence(), "label unmatched while gameplay reports Spotify");
     }
     uint32_t index = 0;
     if (read(widget + 0x130, index)) {
@@ -99,6 +143,12 @@ void update(uintptr_t widget, const uint32_t* property) {
     }
     if (name == mediaTitle || *property == rawProperty) {
         original(widget, property);
+        if (replaceLabel) {
+            applyText(widget, spotifyLabel);
+            if (rawEquals(widget, spotifyLabel)) {
+                reportOnce(16, "[SpotifyMetadataPreview] Replaced WKTT label in the native selector.");
+            }
+        }
         return;
     }
 
@@ -106,7 +156,13 @@ void update(uintptr_t widget, const uint32_t* property) {
     const auto now = GetTickCount64();
     const bool preview = spotifyBatch && now - labelTime <= 100;
     original(widget, property);
-    if (!preview) return;
+    const bool isTitle = name == songTitle;
+    if (!preview) {
+        if (*property == textProperty && diagnosticSelected.load(std::memory_order_relaxed))
+            traceUi(isTitle ? UiEvent::TitleBatch : UiEvent::ArtistBatch, bridgeSequence(),
+                isTitle ? "title outside Spotify label batch" : "artist outside Spotify label batch");
+        return;
+    }
     if (name == songTitle) {
         uint32_t style = 0;
         if (!read(widget + 0x12c, style)) return;
@@ -114,13 +170,25 @@ void update(uintptr_t widget, const uint32_t* property) {
     }
     // Style supplies radio state only. Let the game's binding finish before
     // writing metadata in the original title and artist Text notifications.
-    if (*property != textProperty || offInBatch ||
-        receiverOff.load(std::memory_order_relaxed)) return;
+    if (*property != textProperty) return;
+    if (offInBatch || receiverOff.load(std::memory_order_relaxed)) {
+        traceUi(isTitle ? UiEvent::TitleOff : UiEvent::ArtistOff, bridgeSequence(),
+            isTitle ? "title skipped receiver off" : "artist skipped receiver off");
+        return;
+    }
     char value[textCapacity]{};
-    if (!readMetadata(name == songTitle, value)) return;
+    LONG sequence = 0;
+    if (!readMetadata(isTitle, value, 0, &sequence)) {
+        traceUi(isTitle ? UiEvent::TitleMissing : UiEvent::ArtistMissing, bridgeSequence(),
+            isTitle ? "title bridge snapshot unavailable" : "artist bridge snapshot unavailable");
+        return;
+    }
 
     applyText(widget, value);
-    if (*value && rawEquals(widget, value)) {
+    const bool accepted = rawEquals(widget, value);
+    traceUi(isTitle ? UiEvent::TitleApplied : UiEvent::ArtistApplied, sequence,
+        isTitle ? "title native Text" : "artist native Text", static_cast<int>(std::strlen(value)), accepted);
+    if (*value && accepted) {
         if (name == songTitle) reportOnce(2, "[SpotifyMetadataPreview] Native title accepted GSMTC text.");
         else reportOnce(4, "[SpotifyMetadataPreview] Native artist accepted GSMTC text.");
     }

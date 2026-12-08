@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <vector>
 #include <string_view>
+#include <atomic>
+#include <thread>
 #include <tlhelp32.h>
 #include "SpatialMix.h"
 #include "SpatialBridge.h"
@@ -179,6 +181,7 @@ DWORD spotifySession(IMMDevice* endpoint, HRESULT& failure) {
 }
 
 #include "AudioRouting.h"
+#include "AudioDiagnostics.h"
 
 HRESULT openProcessCapture(DWORD pid, ComPtr<IAudioClient>& capture) {
     AUDIOCLIENT_ACTIVATION_PARAMS params{};
@@ -192,8 +195,11 @@ HRESULT openProcessCapture(DWORD pid, ComPtr<IAudioClient>& capture) {
     ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
     HRESULT status = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
                                                   &args, completion.Get(), &operation);
-    if (SUCCEEDED(status))
-        status = WaitForSingleObject(completion->event, 5000) == WAIT_OBJECT_0 ? completion->result : E_ABORT;
+    if (SUCCEEDED(status)) {
+        const DWORD wait = WaitForSingleObject(completion->event, 5000);
+        if (wait != WAIT_OBJECT_0) std::printf("[diag] WASAPI activation wait=%lu\n", wait);
+        status = wait == WAIT_OBJECT_0 ? completion->result : E_ABORT;
+    }
     if (SUCCEEDED(status)) capture = completion->client;
     return status;
 }
@@ -241,6 +247,8 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
     }
     const DWORD spotify = endpoints.targetProcess;
     previousStatus = 0;
+    logMixFormat(*devices.Get(), endpoints.output, "output");
+    logMixFormat(*devices.Get(), endpoints.sink, "alternate");
     ComPtr<IXAudio2> audio;
     IXAudio2MasteringVoice* master = nullptr;
     HRESULT status = XAudio2Create(&audio);
@@ -261,7 +269,17 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
         if (SUCCEEDED(status)) status = capture->Initialize(AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_LOOPBACK, 2000000, 0, &format, nullptr);
         if (SUCCEEDED(status)) status = capture->GetService(IID_PPV_ARGS(&reader));
-        if (SUCCEEDED(status)) status = capture->Start();
+        if (SUCCEEDED(status)) {
+            UINT32 bufferFrames = 0;
+            REFERENCE_TIME devicePeriod = 0, minimumPeriod = 0;
+            const auto bufferResult = capture->GetBufferSize(&bufferFrames);
+            const auto periodResult = capture->GetDevicePeriod(&devicePeriod, &minimumPeriod);
+            std::printf("[diag] capture_pcm hz=%lu channels=%u bits=%u master_input_hz=44100 "
+                "captureBufferFrames=%u bufferHr=%08lx period100ns=%lld periodHr=%08lx "
+                "renderQueueLimit=3 renderSlotFrames=8192\n", format.nSamplesPerSec, format.nChannels,
+                format.wBitsPerSample, bufferFrames, bufferResult, devicePeriod, periodResult);
+            status = capture->Start();
+        }
         if (SUCCEEDED(status)) status = source->Start();
         if (SUCCEEDED(status)) std::printf("Spatial Spotify active: verified alternate source and main Windows output.\n");
         std::array<std::array<short, 16384>, 4> buffers{};
@@ -269,28 +287,85 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
         spotify_radio::SpatialProcessor processor(spatial ? spotify_radio::SpatialSettings::load()
                                                           : spotify_radio::SpatialSettings{});
         bool receiverMuted = false;
+        AudioDiagnostics diagnostics;
         const HANDLE spotifyProcess = OpenProcess(SYNCHRONIZE, FALSE, spotify);
+        const HANDLE stopRouteCheck = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::atomic<bool> routeValid{true};
+        std::atomic<UINT64> lastRouteUs{0};
+        std::thread routeCheck;
+        if (SUCCEEDED(status) && stopRouteCheck) {
+            try {
+                routeCheck = std::thread([&] {
+                    if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) {
+                        routeValid.store(false, std::memory_order_release);
+                        return;
+                    }
+                    {
+                        ComPtr<IMMDeviceEnumerator> routeDevices;
+                        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                                   IID_PPV_ARGS(&routeDevices)))) {
+                            routeValid.store(false, std::memory_order_release);
+                        } else {
+                            do {
+                                const auto start = AudioDiagnostics::now();
+                                const auto current = routing.inspect(*routeDevices.Get());
+                                const auto elapsed = diagnostics.micros(AudioDiagnostics::now() - start);
+                                lastRouteUs.store(elapsed, std::memory_order_relaxed);
+                                if (!current.sessionsComplete || current.sink != endpoints.sink ||
+                                    current.output != endpoints.output || current.targetProcess != spotify ||
+                                    current.otherProcess) {
+                                    routeValid.store(false, std::memory_order_release);
+                                    std::printf("[diag] route_abort scanComplete=%d scanHr=%08lx sinkChanged=%d outputChanged=%d "
+                                        "spotifyMissing=%d spotifyChanged=%d otherSpotify=%d scanUs=%llu\n",
+                                        current.sessionsComplete, current.scanError, current.sink != endpoints.sink,
+                                        current.output != endpoints.output, !current.targetProcess,
+                                        current.targetProcess && current.targetProcess != spotify, !!current.otherProcess, elapsed);
+                                    break;
+                                }
+                            } while (WaitForSingleObject(stopRouteCheck, 150) == WAIT_TIMEOUT);
+                        }
+                    }
+                    RoUninitialize();
+                });
+            } catch (...) {
+                status = E_FAIL;
+            }
+        } else if (SUCCEEDED(status)) {
+            status = HRESULT_FROM_WIN32(GetLastError());
+        }
         for (unsigned step = 0; SUCCEEDED(status) &&
              (game ? WaitForSingleObject(game, 0) == WAIT_TIMEOUT : step < 650); ++step) {
+            diagnostics.beginLoop(spatial);
+            const auto scanUs = lastRouteUs.exchange(0, std::memory_order_relaxed);
+            diagnostics.count.maxRouteUs = (std::max)(diagnostics.count.maxRouteUs, scanUs);
+            diagnostics.report();
             const bool powerOff = spatial &&
                 (InterlockedCompareExchange(&spatial->mode, 0, 0) & receiverOffMode) != 0;
             if (powerOff != receiverMuted) {
                 source->SetVolume(powerOff ? 0.0f : 1.0f);
                 receiverMuted = powerOff;
             }
-            if (spotifyProcess && WaitForSingleObject(spotifyProcess, 0) != WAIT_TIMEOUT) break;
-            if (step % 15 == 0) {
-                const auto current = routing.inspect(*devices.Get());
-                if (!current.sessionsComplete || current.sink != endpoints.sink || current.output != endpoints.output ||
-                    current.targetProcess != spotify || current.otherProcess) status = E_ABORT;
-                if (FAILED(status)) break;
+            if (spotifyProcess && WaitForSingleObject(spotifyProcess, 0) != WAIT_TIMEOUT) {
+                std::printf("[diag] Spotify process exited; capture will be reopened.\n");
+                break;
+            }
+            if (!routeValid.load(std::memory_order_acquire)) {
+                status = E_ABORT;
+                break;
             }
             UINT32 frames = 0;
-            while (SUCCEEDED(reader->GetNextPacketSize(&frames)) && frames) {
+            HRESULT nextPacket = S_OK;
+            while (SUCCEEDED(nextPacket = reader->GetNextPacketSize(&frames)) && frames) {
                 BYTE* data = nullptr;
                 DWORD flags = 0;
-                status = reader->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
-                if (FAILED(status)) break;
+                UINT64 position = 0;
+                status = reader->GetBuffer(&data, &frames, &flags, &position, nullptr);
+                if (FAILED(status)) {
+                    ++diagnostics.count.captureErrors;
+                    std::printf("[diag] WASAPI GetBuffer failed hr=%08lx\n", status);
+                    break;
+                }
+                diagnostics.packet(position, frames, flags);
                 ++captured;
                 XAUDIO2_VOICE_STATE voice{};
                 source->GetState(&voice, XAUDIO2_VOICE_NOSAMPLESPLAYED);
@@ -303,7 +378,8 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
                     if (spatial) {
                         if (!processor.render(silent ? nullptr : input, pcm.data(), frames, gain,
                                               InterlockedCompareExchange(&spatial->mode, 0, 0))) {
-                            reader->ReleaseBuffer(frames);
+                            ++diagnostics.count.quiet;
+                            if (FAILED(reader->ReleaseBuffer(frames))) ++diagnostics.count.captureErrors;
                             continue;
                         }
                     } else for (UINT32 frame = 0; frame < frames; ++frame) {
@@ -319,15 +395,32 @@ int checkSpotifyRoute(AudioRouting& routing, SpatialBridge* spatial, HANDLE game
                     XAUDIO2_BUFFER buffer{};
                     buffer.AudioBytes = frames * 4;
                     buffer.pAudioData = reinterpret_cast<const BYTE*>(pcm.data());
-                    if (SUCCEEDED(source->SubmitSourceBuffer(&buffer))) ++submitted;
+                    diagnostics.queued(voice.BuffersQueued, powerOff);
+                    if (SUCCEEDED(source->SubmitSourceBuffer(&buffer))) {
+                        ++submitted;
+                        diagnostics.accepted();
+                    } else {
+                        ++diagnostics.count.submitErrors;
+                        diagnostics.count.droppedFrames += frames;
+                    }
+                } else {
+                    diagnostics.queued(voice.BuffersQueued, powerOff);
+                    if (voice.BuffersQueued >= 3) ++diagnostics.count.queueFull;
+                    else ++diagnostics.count.oversized;
+                    diagnostics.count.droppedFrames += frames;
                 }
-                reader->ReleaseBuffer(frames);
+                if (FAILED(reader->ReleaseBuffer(frames))) ++diagnostics.count.captureErrors;
             }
+            if (FAILED(nextPacket)) ++diagnostics.count.captureErrors;
             Sleep(10);
         }
+        if (stopRouteCheck) SetEvent(stopRouteCheck);
         if (spotifyProcess) CloseHandle(spotifyProcess);
         if (capture) capture->Stop();
         source->DestroyVoice();
+        if (routeCheck.joinable()) routeCheck.join();
+        if (stopRouteCheck) CloseHandle(stopRouteCheck);
+        diagnostics.report(true);
     }
     master->DestroyVoice();
     std::printf("Spotify WASAPI -> XAudio2: hr=%08lx capture=%u output=%u energy=%.0f\n",

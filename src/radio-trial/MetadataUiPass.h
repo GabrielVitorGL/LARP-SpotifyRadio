@@ -14,7 +14,12 @@ void queueTrackChange(const DesktopBridge& bridge, bool enabled) {
 
     const LONG sequence = bridge.sequence;
     if (!sequence || (sequence & 1) || sequence == lastSequence) return;
-    if (stayedEnabled && lastSequence) pendingSequence.store(sequence, std::memory_order_release);
+    const bool queued = stayedEnabled && lastSequence;
+    char message[120]{};
+    std::snprintf(message, sizeof(message), "[SpotifyMetadataDiag] Bridge seq=%ld selectedAndOn=%d layoutQueued=%d",
+        sequence, enabled, queued);
+    logLine(message);
+    if (queued) pendingSequence.store(sequence, std::memory_order_release);
     lastSequence = sequence;
 }
 
@@ -30,18 +35,31 @@ uintptr_t liveText(uintptr_t registry, uint32_t count, uint32_t index, uint32_t 
 }
 
 void refreshTrack(uintptr_t context, LONG sequence) {
+    traceUi(UiEvent::LayoutSeen, sequence, "native layout pass");
     uint32_t count = 0;
     uintptr_t registry = 0;
-    if (!read(context + 0x12e4, count) || !read(context + 0x12e8, registry) || !registry) return;
+    if (!read(context + 0x12e4, count) || !read(context + 0x12e8, registry) || !registry) {
+        traceUi(UiEvent::LayoutRegistry, sequence, "layout registry unavailable");
+        return;
+    }
     const auto label = liveText(registry, count, mediaIndex.load(std::memory_order_relaxed), mediaTitle);
-    if (!label || !rawEquals(label, "Spotify Radio", true)) return;
+    if (!label || !rawEquals(label, spotifyLabel, true)) {
+        traceUi(UiEvent::LayoutLabel, sequence, label ? "layout label differs" : "layout label unresolved");
+        return;
+    }
     const auto title = liveText(registry, count, titleIndex.load(std::memory_order_relaxed), songTitle);
     const auto artist = liveText(registry, count, artistIndex.load(std::memory_order_relaxed), artistName);
     uint32_t style = 0;
-    if (!title || !artist || !read(title + 0x12c, style) || style == radioOffStyle) return;
+    if (!title || !artist || !read(title + 0x12c, style) || style == radioOffStyle) {
+        traceUi(UiEvent::LayoutWidgets, sequence, "layout missing text widgets or radio off");
+        return;
+    }
 
     char titleValue[textCapacity]{}, artistValue[textCapacity]{};
-    if (!readMetadata(true, titleValue, sequence) || !readMetadata(false, artistValue, sequence)) return;
+    if (!readMetadata(true, titleValue, sequence) || !readMetadata(false, artistValue, sequence)) {
+        traceUi(UiEvent::LayoutMetadata, sequence, "layout bridge snapshot unavailable");
+        return;
+    }
     LONG expected = sequence;
     if (receiverOff.load(std::memory_order_relaxed) ||
         !pendingSequence.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) return;

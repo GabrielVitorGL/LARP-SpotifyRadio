@@ -126,6 +126,45 @@ internal static class RadioDesktop {
         } catch(Exception e) { Note("Spotify pause control unavailable: "+e.GetBaseException().Message); }
     }
 
+    static bool SpotifyMetadataSource(string id) {
+        if(String.IsNullOrWhiteSpace(id))return false;
+        int slash=id.LastIndexOfAny(new[]{'\\','/'});
+        string app=id.Substring(slash+1);
+        return String.Equals(app,"Spotify",StringComparison.OrdinalIgnoreCase) ||
+               String.Equals(app,"Spotify.exe",StringComparison.OrdinalIgnoreCase) ||
+               String.Equals(app,"Spotify.Spotify",StringComparison.OrdinalIgnoreCase) ||
+               String.Equals(app,"SpotifyAB.SpotifyMusic",StringComparison.OrdinalIgnoreCase) ||
+               app.StartsWith("SpotifyAB.SpotifyMusic_",StringComparison.OrdinalIgnoreCase) ||
+               app.StartsWith("SpotifyAB.SpotifyMusic!",StringComparison.OrdinalIgnoreCase);
+    }
+
+    static int SessionPriority(GlobalSystemMediaTransportControlsSession session,
+                               GlobalSystemMediaTransportControlsSession current) {
+        int result=Object.Equals(session,current)?1:0;
+        try {
+            var status=session.GetPlaybackInfo().PlaybackStatus;
+            if(status==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)return result+4;
+            if(status==GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)return result+2;
+        } catch(Exception) {}
+        return result;
+    }
+
+    static DateTimeOffset SessionUpdated(GlobalSystemMediaTransportControlsSession session) {
+        try { return session.GetTimelineProperties().LastUpdatedTime; }
+        catch(Exception) { return DateTimeOffset.MinValue; }
+    }
+
+    static string LogValue(string value) {
+        value=value??"";
+        return new string(value.Take(160).Select(ch=>Char.IsControl(ch)?' ':ch).ToArray());
+    }
+
+    static string SessionLabel(GlobalSystemMediaTransportControlsSession session) {
+        if(session==null)return "(none)";
+        string id=session.SourceAppUserModelId??"";
+        return LogValue(id.Substring(id.LastIndexOfAny(new[]{'\\','/'})+1));
+    }
+
     static void TrackWatcher(string name, ManualResetEvent stop) {
         try {
             using(var map=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.ReadWrite))
@@ -135,34 +174,82 @@ internal static class RadioDesktop {
                 if(!request.Wait(4000)) { Note("Spotify metadata initialization timed out.");return; }
                 var manager=request.Result;
                 GlobalSystemMediaTransportControlsSession observed=null;
+                Note("GSMTC metadata manager ready.");
+                int sessionEvents=0, mediaEvents=0, currentEvents=0;
                 TypedEventHandler<GlobalSystemMediaTransportControlsSessionManager,SessionsChangedEventArgs> sessionsChanged =
-                    (sender,args)=>Signal(changed);
+                    (sender,args)=>{Interlocked.Increment(ref sessionEvents);Signal(changed);};
                 TypedEventHandler<GlobalSystemMediaTransportControlsSession,MediaPropertiesChangedEventArgs> mediaChanged =
-                    (sender,args)=>Signal(changed);
+                    (sender,args)=>{Interlocked.Increment(ref mediaEvents);Signal(changed);};
+                TypedEventHandler<GlobalSystemMediaTransportControlsSessionManager,CurrentSessionChangedEventArgs> currentChanged =
+                    (sender,args)=>{Interlocked.Increment(ref currentEvents);Signal(changed);};
                 string lastTitle=null, lastArtist=null;
-                bool hadError=false;
+                bool hadError=false, timedOut=false;
+                string previousInventory=null;
+                int wake;
                 manager.SessionsChanged+=sessionsChanged;
                 try {
+                    manager.CurrentSessionChanged+=currentChanged;
                     var signals=new WaitHandle[]{stop,changed};
-                    while(WaitHandle.WaitAny(signals,5000)!=0) {
+                    while((wake=WaitHandle.WaitAny(signals,2000))!=0) {
+                        if(wake!=WaitHandle.WaitTimeout&&stop.WaitOne(150))break;
                         try {
-                            var session=manager.GetSessions().FirstOrDefault(Spotify);
+                            int sessions=Interlocked.Exchange(ref sessionEvents,0);
+                            int media=Interlocked.Exchange(ref mediaEvents,0);
+                            int focus=Interlocked.Exchange(ref currentEvents,0);
+                            var current=manager.GetCurrentSession();
+                            var available=manager.GetSessions();
+                            var candidates=available.Where(item=>SpotifyMetadataSource(item.SourceAppUserModelId)).ToList();
+                            if(current!=null&&SpotifyMetadataSource(current.SourceAppUserModelId)&&!candidates.Contains(current))
+                                candidates.Add(current);
+                            var session=candidates.OrderByDescending(item=>SessionPriority(item,current))
+                                .ThenByDescending(SessionUpdated).ThenByDescending(item=>Object.Equals(item,observed))
+                                .FirstOrDefault();
+                            string inventory=String.Format("total={0} spotify={1} current={2} candidates=[{3}] sources=[{4}]",
+                                available.Count,candidates.Count,SessionLabel(current),
+                                String.Join(", ",candidates.Select(SessionLabel)),
+                                String.Join(", ",available.Take(12).Select(SessionLabel)));
+                            if(inventory!=previousInventory||!Object.Equals(session,observed)) {
+                                Note("GSMTC sessions "+inventory+" selected="+SessionLabel(session));
+                                previousInventory=inventory;
+                            }
                             if(!Object.Equals(session,observed)) {
-                                if(observed!=null)observed.MediaPropertiesChanged-=mediaChanged;
-                                observed=null;
-                                if(session!=null)session.MediaPropertiesChanged+=mediaChanged;
+                                if(observed!=null) {
+                                    try { observed.MediaPropertiesChanged-=mediaChanged; }
+                                    catch(Exception e) { Note("GSMTC unsubscribe failed: "+e.GetType().Name); }
+                                }
                                 observed=session;
+                                if(observed!=null) {
+                                    try { observed.MediaPropertiesChanged+=mediaChanged; }
+                                    catch(Exception e) { Note("GSMTC subscribe failed; polling continues: "+e.GetType().Name); }
+                                }
                             }
                             string title="",artist="";
                             if(observed!=null) {
-                                var requestTrack=observed.TryGetMediaPropertiesAsync().AsTask();
-                                if(!requestTrack.Wait(600))continue;
-                                title=requestTrack.Result.Title;
-                                artist=requestTrack.Result.Artist;
+                                using(var cancel=new CancellationTokenSource()) {
+                                    var requestTrack=observed.TryGetMediaPropertiesAsync().AsTask(cancel.Token);
+                                    if(!requestTrack.Wait(750)) {
+                                        cancel.Cancel();
+                                        if(!timedOut)Note("GSMTC metadata read timed out for "+SessionLabel(observed));
+                                        timedOut=true;
+                                        continue;
+                                    }
+                                    var track=requestTrack.Result;
+                                    if(track==null)continue;
+                                    title=track.Title??"";
+                                    artist=track.Artist??"";
+                                }
                             }
+                            timedOut=false;
                             if(title!=lastTitle||artist!=lastArtist) {
                                 Publish(view,title,artist);
+                                Note(String.Format("GSMTC published seq={0} titleBytes={1} artistBytes={2} wake={3} sessionEvents={4} mediaEvents={5} currentEvents={6} app={7} title=<{8}> artist=<{9}>",
+                                    view.ReadInt32(16),view.ReadInt32(20),view.ReadInt32(24),
+                                    wake==WaitHandle.WaitTimeout?"poll":"signal",sessions,media,focus,
+                                    SessionLabel(observed),LogValue(title),LogValue(artist)));
                                 lastTitle=title;lastArtist=artist;
+                            } else if(sessions!=0||media!=0) {
+                                Note(String.Format("GSMTC metadata unchanged seq={0} sessionEvents={1} mediaEvents={2}",
+                                    view.ReadInt32(16),sessions,media));
                             }
                             hadError=false;
                         } catch(Exception e) {
@@ -171,6 +258,7 @@ internal static class RadioDesktop {
                         }
                     }
                 } finally {
+                    manager.CurrentSessionChanged-=currentChanged;
                     manager.SessionsChanged-=sessionsChanged;
                     if(observed!=null)observed.MediaPropertiesChanged-=mediaChanged;
                 }
@@ -184,6 +272,10 @@ internal static class RadioDesktop {
     }
 
     static int SelfTest() {
+        if(!SpotifyMetadataSource("SpotifyAB.SpotifyMusic_random!Spotify") ||
+           !SpotifyMetadataSource(@"C:\Apps\Spotify.exe") ||
+           !SpotifyMetadataSource("Spotify.Spotify") ||
+           SpotifyMetadataSource("Browser.Spotify") || SpotifyMetadataSource(null))return 14;
         using(var map=MemoryMappedFile.CreateNew(null,Size))
         using(var view=map.CreateViewAccessor()) {
             view.Write(8,1000UL);
@@ -216,30 +308,41 @@ internal static class RadioDesktop {
         string name=@"Local\LarpSpotifyRadio-"+pid;
         try {
             using(var game=Process.GetProcessById(pid)) {
-                if(!String.Equals(game.MainModule.FileName,expected,StringComparison.OrdinalIgnoreCase))return 3;
-                using(var map=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.Read))
-                using(var view=map.CreateViewAccessor(0,Size,MemoryMappedFileAccess.Read))
                 using(var output=new StreamWriter(Path.Combine(folder,"SpotifyRadioDesktop.log"),false)) {
-                    if(view.ReadInt32(0)!=Magic)return 4;
                     log=output;
                     output.AutoFlush=true;
-                    Note("Connected to LARP native radio station.");
-                    var stop=new ManualResetEvent(false);
-                    var metadata=new Thread(()=>TrackWatcher(name,stop));
-                    metadata.IsBackground=true;
-                    metadata.Start();
-                    var pause=new Thread(()=>WatchGamePause(view,stop));
-                    pause.IsBackground=true;
-                    pause.Start();
                     try {
-                        while(!game.WaitForExit(350)) {}
-                        Note("LARP exited. Metadata watcher stopped.");
-                    } finally {
-                        stop.Set();
-                        bool pauseStopped=pause.Join(1100);
-                        if(metadata.Join(1000)&&pauseStopped)stop.Dispose();
-                        lock(logLock){log=null;}
-                    }
+                        if(!String.Equals(game.MainModule.FileName,expected,StringComparison.OrdinalIgnoreCase)) {
+                            Note("Bridge rejected: parent executable does not match the expected LARP installation layout.");
+                            return 3;
+                        }
+                        using(var map=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.Read))
+                        using(var view=map.CreateViewAccessor(0,Size,MemoryMappedFileAccess.Read)) {
+                            if(view.ReadInt32(0)!=Magic) {
+                                Note("Bridge rejected: unexpected shared memory signature.");
+                                return 4;
+                            }
+                            Note("Connected to LARP native radio station.");
+                            var stop=new ManualResetEvent(false);
+                            var metadata=new Thread(()=>TrackWatcher(name,stop));
+                            metadata.IsBackground=true;
+                            metadata.Start();
+                            var pause=new Thread(()=>WatchGamePause(view,stop));
+                            pause.IsBackground=true;
+                            pause.Start();
+                            try {
+                                while(!game.WaitForExit(350)) {}
+                                Note("LARP exited. Metadata watcher stopped.");
+                            } finally {
+                                stop.Set();
+                                bool pauseStopped=pause.Join(1100);
+                                if(metadata.Join(1000)&&pauseStopped)stop.Dispose();
+                            }
+                        }
+                    } catch(Exception e) {
+                        Note("Spotify helper stopped: "+e.GetBaseException().GetType().Name);
+                        return 1;
+                    } finally { lock(logLock){log=null;} }
                 }
             }
             return 0;

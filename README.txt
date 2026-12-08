@@ -1,4 +1,4 @@
-SPOTIFY RADIO FOR LARP — v1.1.0-pre-release
+SPOTIFY RADIO FOR LARP — v1.1.1-pre-release
 Alex Guale Muñoz
 
 ENGLISH
@@ -50,7 +50,13 @@ Volume and troubleshooting
   make sure Spotify's direct output is silent. Confirm the alternate route again
   before testing. If the helper cannot verify the route, it disables its spatial
   output and leaves Spotify's direct playback to Windows.
-- Title or artist stale? Close and reopen the in-game radio selector.
+- Title or artist stale after a track change? Switch to another station, then return to Spotify Radio.
+
+Update from v1.1.0 or a prior v1.1.1 experimental
+Close LARP. From the extracted package, run:
+      node .\Install.mjs update "YOUR_LARP_FOLDER"
+The new zSpotifyRadioTrial.dll must be next to ViceHook.dll in mods.
+The updater verifies the installed plugin and preserves your INI and game resources.
 
 Uninstall
 1. Close LARP and leave Spotify running until the helpers exit. Automatic routing
@@ -64,8 +70,10 @@ Uninstall
    output and the settings of other applications as they were.
 
 Known pre-release limits
-- Reuses WKTT. The custom name patch applies to Spanish localization.
-- Song text can remain stale while the selector stays open.
+- External confirmation of the Windows error 126 fix is pending.
+- Spanish, English, Italian and French were tested. Microsoft Store Spotify and SteelSeries Sonar were tested externally.
+- Reuses WKTT.
+- Automatic track text refresh may fail. Switch stations and return to Spotify Radio to refresh it.
 - Playback is local to the Spotify desktop app. An unverified or unavailable
   alternate output disables spatial Spotify. Hot-plug, automatic route recovery
   and VB-CABLE still need end-to-end verification.
@@ -120,7 +128,13 @@ Volumen y problemas comunes
   cerrado, verifica que la salida directa de Spotify sea inaudible y vuelve a
   confirmarla. Si la ruta no se puede verificar, el auxiliar desactiva la copia
   espacial y Windows conserva la reproducción directa.
-- Si el título o artista está desactualizado, cierra y vuelve a abrir el selector.
+- Si el título o el artista queda desactualizado, cambia de emisora y vuelve a Spotify Radio.
+
+Actualizar desde v1.1.0 o una experimental anterior de v1.1.1
+Cierra LARP. Desde la carpeta del paquete extraído, ejecuta:
+      node .\Install.mjs update "CARPETA_DE_LARP"
+El nuevo zSpotifyRadioTrial.dll debe estar junto a ViceHook.dll en mods.
+El instalador verifica el DLL instalado y conserva el INI y los recursos del juego.
 
 Desinstalar
 1. Cierra LARP con Spotify todavía abierto y espera a que salgan los auxiliares.
@@ -134,8 +148,10 @@ Desinstalar
    Predeterminado o a su valor anterior. Conserva el resto de salidas y ajustes.
 
 Limitaciones de la pre-release
-- Reutiliza WKTT. El cambio de nombre se aplica a la localización en español.
-- Los metadatos pueden quedar desactualizados con el selector siempre abierto.
+- Queda pendiente confirmar externamente la corrección del error 126 de Windows.
+- Se probaron español, inglés, italiano y francés. Spotify de Microsoft Store y SteelSeries Sonar se probaron externamente.
+- Reutiliza WKTT.
+- La actualización automática de metadatos puede fallar. Cambia de emisora y vuelve a Spotify Radio.
 - Usa Spotify de escritorio con reproducción local. Si no se puede verificar la
   salida alternativa, no se activa el audio espacial. Los cambios de dispositivo,
   recuperación automática y VB-CABLE requieren pruebas completas.
