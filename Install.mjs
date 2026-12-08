@@ -123,7 +123,11 @@ async function main() {
     requireStopped();
     const larp = fs.realpathSync(larpArg);
     const mods = path.join(larp, 'mods');
-    assert(exists(path.join(mods, 'ViceHook.dll')), 'ViceHook.dll is required in the selected LARP mods folder.');
+    if (action === 'install' || action === 'update') {
+        const viceHook = path.join(mods, 'ViceHook.dll');
+        assert(exists(viceHook), 'ViceHook.dll was not found at: ' + viceHook +
+            '. Select the LARP folder that contains this mods folder.');
+    }
     const journal = path.join(larp, 'SpotifyRadio-install.json');
     if (action === 'update') return update(larp, mods, journal);
     if (action === 'audio') {
