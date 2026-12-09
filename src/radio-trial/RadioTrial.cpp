@@ -422,6 +422,8 @@ void trial() {
             logLine("[RadioTrial] Could not start pause synchronization.");
         }
     }
+    // The native radio UI works under Wine, but ViceHook's popup window can take focus.
+    const bool usePopupNotifications = !GetEnvironmentVariableW(L"SPOTIFY_RADIO_LINUX_DIR", nullptr, 0);
     LONG displayedSequence = 0;
     bool wasSelected = false;
     bool wasSeated = false;
@@ -482,12 +484,12 @@ void trial() {
             const bool active = gain.left > 0 || gain.right > 0;
             InterlockedExchange(&bridge->active, active ? 1 : 0);
             InterlockedExchange64(&bridge->tick, static_cast<LONG64>(GetTickCount64()));
-            if (active) showNowPlaying(*bridge, displayedSequence);
+            if (active && usePopupNotifications) showNowPlaying(*bridge, displayedSequence);
             else if (!selected) displayedSequence = 0;
         }
         if (selected && !wasSelected) {
             logLine("[RadioTrial] Confirmed selection: spotify_radio.");
-            showNotification("Spotify Radio");
+            if (usePopupNotifications) showNotification("Spotify Radio");
         } else if (!selected && wasSelected) {
             logLine("[RadioTrial] Left spotify_radio.");
         }

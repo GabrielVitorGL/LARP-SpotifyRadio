@@ -15,3 +15,5 @@ game-dir.txt
 /installer/dist/
 /installer/build-*/
 /installer/verification-*/
+
+__pycache__/

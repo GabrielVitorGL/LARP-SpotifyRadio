@@ -27,7 +27,24 @@ async function hash(filename) {
 }
 
 function requireStopped() {
-    if (process.platform !== 'win32') throw new Error('This package requires Windows.');
+    if (process.platform === 'linux') {
+        for (const pid of fs.readdirSync('/proc').filter(name => /^[0-9]+$/.test(name))) {
+            try {
+                const processDir = path.join('/proc', pid);
+                if (fs.statSync(processDir).uid !== process.getuid()) continue;
+                const name = fs.readFileSync(path.join(processDir, 'comm'), 'utf8').trim();
+                const arg0 = fs.readFileSync(path.join(processDir, 'cmdline'), 'utf8').split('\0', 1)[0];
+                const executable = path.win32.basename(arg0);
+                const isGame = /^(?:larp\.exe|game_scarlett|SpotifySpatial|SpotifyRadioMe)/i;
+                assert(!isGame.test(name) && !isGame.test(executable),
+                    'Close LARP and its Spotify Radio helpers before running setup: ' + name);
+            } catch (error) {
+                if (!['ENOENT', 'ESRCH', 'EACCES'].includes(error.code)) throw error;
+            }
+        }
+        return;
+    }
+    assert(process.platform === 'win32', 'Setup supports Windows and Linux.');
     const list = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
         '(Get-Process -ErrorAction Stop).ProcessName'], {encoding: 'utf8', windowsHide: true});
     assert(list.status === 0, 'Unable to check running programs.');
@@ -156,6 +173,7 @@ async function main() {
     }
     if (action === 'update') return update(larp, mods, journal);
     if (action === 'audio') {
+        assert(process.platform === 'win32', 'On Linux, run LARP through linux/run.py to set up audio automatically.');
         assert(exists(journal), 'Install Spotify Radio first.');
         assert(!exists(path.join(mods, 'SpotifyAudioRouteRecovery.ini')),
             'Restore the pending Spotify route before choosing another one.');

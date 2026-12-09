@@ -120,3 +120,34 @@ Special thanks to **Procyron** for reporting the layout and setup problems and v
 LarpCity provides the runtime and mod loader. ViceHook provides game integration. Windows provides WASAPI, XAudio2 and GSMTC. SixNG and Xbox-Radio-Modding were references for the texture format. EarTrumpet's research documents the per-application routing interfaces.
 
 Spotify Radio is licensed under [GPL-3.0-or-later](LICENSE). The release archive contains no original game resources.
+
+## Linux / Proton
+
+The Linux build uses the native Spotify desktop client through MPRIS and a
+temporary PipeWire audio output. It uses the same in-game station, track and
+artist labels, pause/map signal, and spatial mixer as the Windows build. The
+launcher routes Spotify to the temporary output and restores its previous
+output when the game closes. Track and artist appear in the native radio wheel.
+The optional ViceHook toast is disabled on Proton because its overlay can take
+focus. Spotify keeps its normal controls in the native app.
+
+Requirements are a working LARP installation under Proton with ViceHook in its
+mods folder, the supported Xbox Series game build, Spotify desktop,
+PipeWire with `pipewire-pulse`, `pactl`, `pw-dump`, Python 3 with
+`dbus-python`, and Node.js for installation. Use the Linux package for Proton.
+The Windows installer and its audio setup are for the Windows build.
+
+To build a Linux package from source, install Clang, LLD and a Windows SDK/CRT
+laid out by `xwin splat`. Set `XWIN_DIR` to that directory if it differs from
+`~/.cache/cargo-xwin/xwin`, then run `./linux/build.sh`. The package is assembled
+in `build/linux`. Close LARP before running setup.
+
+```sh
+node build/linux/Install.mjs install "/path/to/LARP" "/path/to/game"
+python3 build/linux/run.py "/path/to/your/larp-launcher"
+```
+
+Open Spotify desktop, play a track on this computer, then select Spotify Radio
+in a vehicle. The launcher needs the desktop user's D-Bus and PipeWire session.
+Use `update` or `uninstall` with the same LARP folder to manage the installation.
+Keep LARP and its helpers closed while updating or uninstalling.
