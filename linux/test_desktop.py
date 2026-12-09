@@ -1,8 +1,9 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from run import Desktop, is_spotify, track_text
+from run import AudioRoute, Desktop, is_spotify, track_text
 
 
 class Player:
@@ -79,3 +80,30 @@ class SpotifyStreamTests(unittest.TestCase):
     def test_accepts_pulse_spotify_stream(self):
         stream = {"properties": {"application.id": "com.spotify.Client"}}
         self.assertTrue(is_spotify(stream, {}))
+
+
+class AudioRouteTests(unittest.TestCase):
+    def test_reuses_native_client_lookup_until_stream_disappears(self):
+        route = AudioRoute()
+        route.sink = 100
+        stream = {"index": 42, "client": "1", "sink": 3, "properties": {"client.id": "12"}}
+        routed = {**stream, "sink": 100}
+        with patch.object(route, "streams", side_effect=[[stream], [routed], [], [stream]]), \
+             patch("run.pipewire_clients", return_value={"12": {"application.process.binary": "spotify"}}) as clients, \
+             patch("run.pactl") as pactl:
+            route.refresh()
+            route.refresh()
+            clients.assert_called_once()
+            route.refresh()
+            route.refresh()
+            self.assertEqual(clients.call_count, 2)
+            self.assertEqual(pactl.call_count, 2)
+
+    def test_leaves_another_players_stream_on_its_original_output(self):
+        route = AudioRoute()
+        route.sink = 100
+        stream = {"index": 42, "client": "1", "sink": 3,
+                  "properties": {"application.process.binary": "firefox"}}
+        with patch.object(route, "streams", return_value=[stream]), patch("run.pactl") as pactl:
+            route.refresh()
+            pactl.assert_not_called()

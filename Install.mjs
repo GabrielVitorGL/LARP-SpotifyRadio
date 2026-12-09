@@ -167,13 +167,16 @@ async function main() {
     requireStopped();
     const {root: larp, mods, journal} = installationLayout(larpArg);
     if (action === 'install' || action === 'update') {
+        const linuxPackage = exists(path.join(packageRoot, 'run.py'));
+        assert(linuxPackage === (process.platform === 'linux'),
+            'Use the Spotify Radio package for your operating system.');
         const viceHook = path.join(mods, 'ViceHook.dll');
         assert(exists(viceHook), 'ViceHook.dll was not found at: ' + viceHook +
             '. Select the LARP folder that contains this mods folder.');
     }
     if (action === 'update') return update(larp, mods, journal);
     if (action === 'audio') {
-        assert(process.platform === 'win32', 'On Linux, run LARP through linux/run.py to set up audio automatically.');
+        assert(process.platform === 'win32', "On Linux, run LARP through the package's run.py to set up audio automatically.");
         assert(exists(journal), 'Install Spotify Radio first.');
         assert(!exists(path.join(mods, 'SpotifyAudioRouteRecovery.ini')),
             'Restore the pending Spotify route before choosing another one.');

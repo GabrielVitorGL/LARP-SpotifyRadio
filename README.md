@@ -121,7 +121,7 @@ LarpCity provides the runtime and mod loader. ViceHook provides game integration
 
 Spotify Radio is licensed under [GPL-3.0-or-later](LICENSE). The release archive contains no original game resources.
 
-## Linux / Proton
+## Linux x86-64 / Proton
 
 The Linux build uses the native Spotify desktop client through MPRIS and a
 temporary PipeWire audio output. It uses the same in-game station, track and
@@ -131,11 +131,13 @@ output when the game closes. Track and artist appear in the native radio wheel.
 The optional ViceHook toast is disabled on Proton because its overlay can take
 focus. Spotify keeps its normal controls in the native app.
 
-Requirements are a working LARP installation under Proton with ViceHook in its
-mods folder, the supported Xbox Series game build, Spotify desktop,
+Requirements are a working x86-64 LARP installation under Proton with a
+LARP-compatible ViceHook in its mods folder, the supported Xbox Series game build, Spotify desktop,
 PipeWire with `pipewire-pulse`, `pactl`, `pw-dump`, Python 3 with
 `dbus-python`, and Node.js for installation. Use the Linux package for Proton.
-The Windows installer and its audio setup are for the Windows build.
+The Windows installer and its audio setup are for the Windows build. This
+Linux implementation was tested on Arch Linux with PipeWire, GE-Proton 11-16,
+LarpCity 1.3.0-linux, and ViceHook 0.3.2.
 
 To build a Linux package from source, install Clang, LLD and a Windows SDK/CRT
 laid out by `xwin splat`. Set `XWIN_DIR` to that directory if it differs from
@@ -148,6 +150,8 @@ python3 build/linux/run.py "/path/to/your/larp-launcher"
 ```
 
 Open Spotify desktop, play a track on this computer, then select Spotify Radio
-in a vehicle. The launcher needs the desktop user's D-Bus and PipeWire session.
+in a vehicle. The launcher needs the desktop user's D-Bus and PipeWire session and must run
+for the lifetime of the game. If LARP or the launcher is force-killed and a
+`larp_spotify_radio` output remains, remove that stale output before relaunching.
 Use `update` or `uninstall` with the same LARP folder to manage the installation.
 Keep LARP and its helpers closed while updating or uninstalling.

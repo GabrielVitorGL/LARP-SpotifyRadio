@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -34,7 +35,7 @@ def pipewire_clients():
 def is_spotify(stream, clients):
     props = stream["properties"]
     # Native PipeWire streams can identify Spotify only on the owning client.
-    props = {**clients.get(props.get("client.id"), {}), **props}
+    props = {**clients.get(str(props.get("client.id")), {}), **props}
     return (props.get("application.process.binary") == "spotify"
             or props.get("application.id") in {"com.spotify.Client", "spotify"})
 
@@ -48,12 +49,16 @@ class AudioRoute:
         self.module = None
         self.sink = None
         self.original = {}
+        self.clients = {}
 
     @staticmethod
     def streams():
         return json.loads(pactl("--format=json", "list", "sink-inputs"))
 
     def start(self):
+        sinks = json.loads(pactl("--format=json", "list", "sinks"))
+        if any(sink["name"] == SINK_NAME for sink in sinks):
+            raise RuntimeError(f"The {SINK_NAME} output already exists. Remove the stale output before starting LARP.")
         self.module = pactl("load-module", "module-null-sink", f"sink_name={SINK_NAME}",
                             f"sink_properties=device.description={SINK_DESCRIPTION}", "rate=44100", "channels=2")
         sinks = json.loads(pactl("--format=json", "list", "sinks"))
@@ -62,16 +67,21 @@ class AudioRoute:
 
     def refresh(self):
         streams = self.streams()
-        clients = pipewire_clients() if any(
-            stream["properties"].get("client.id") and
-            not stream["properties"].get("application.process.binary") for stream in streams
-        ) else {}
+        active_clients = {
+            str(stream["properties"]["client.id"]) for stream in streams
+            if stream["properties"].get("client.id") is not None
+            and not stream["properties"].get("application.process.binary")
+        }
+        self.clients = {key: props for key, props in self.clients.items() if key in active_clients}
+        if active_clients.difference(self.clients):
+            self.clients.update((key, props) for key, props in pipewire_clients().items()
+                                if key in active_clients)
         for stream in streams:
             if stream["sink"] == self.sink:
-                if not is_spotify(stream, clients):
+                if not is_spotify(stream, self.clients):
                     raise RuntimeError("Another application is using the Spotify Radio sink.")
                 continue
-            if is_spotify(stream, clients):
+            if is_spotify(stream, self.clients):
                 pactl("move-sink-input", str(stream["index"]), SINK_NAME)
                 self.original[stream_identity(stream)] = stream["sink"]
 
@@ -162,7 +172,13 @@ def main():
     args = parser.parse_args()
     if not args.command:
         parser.error("provide the LARP launcher")
-    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    for tool in ("pactl", "pw-dump"):
+        if shutil.which(tool) is None:
+            parser.error(f"{tool} is required for PipeWire audio routing")
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime_dir or not Path(runtime_dir).is_dir():
+        parser.error("run this launcher from your Linux desktop session (XDG_RUNTIME_DIR is unavailable)")
+    runtime = Path(runtime_dir)
     with (runtime / "larp-spotify-radio.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -229,3 +245,6 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except KeyboardInterrupt:
         raise SystemExit(130)
+    except (RuntimeError, OSError, subprocess.SubprocessError, dbus.DBusException) as error:
+        logging.error("%s", error)
+        raise SystemExit(1)

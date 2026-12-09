@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+sdk="${XWIN_DIR:-$HOME/.cache/cargo-xwin/xwin}"
+[[ "$sdk" = /* ]] || sdk="$PWD/$sdk"
 cd "$(dirname "$0")/.."
 root=$PWD
-sdk="${XWIN_DIR:-$HOME/.cache/cargo-xwin/xwin}"
 if [[ ! -f "$sdk/crt/include/vector" || ! -f "$sdk/sdk/include/um/windows.h" ]]; then
     echo 'Set XWIN_DIR to the Windows SDK and CRT directory produced by xwin splat.' >&2
     exit 1
@@ -22,5 +23,5 @@ clang-cl "${common[@]}" -fuse-ld=lld "$root/src/spatial-radio/SpatialAudio.cpp" 
 clang-cl "${common[@]}" -fuse-ld=lld "$root/src/radio-trial/LinuxDesktop.cpp" \
     /link "${libs[@]}" /out:mods/SpotifyRadioMetadata.exe /subsystem:windows /entry:wmainCRTStartup
 cp "$root/config/SpotifyRadio.ini" mods/
-cp "$root/Install.mjs" "$root/linux/run.py" .
+cp "$root/Install.mjs" "$root/linux/run.py" "$root/LICENSE" "$root/README.md" .
 cp -r "$root/tools" "$root/assets" .

@@ -401,7 +401,7 @@ ComPtr<IMMDevice> linuxMonitor(const wchar_t* description) {
         FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &devices))) return {};
     UINT count = 0;
     if (FAILED(devices->GetCount(&count))) return {};
-    const auto expected = std::wstring(L"Monitor of ") + description;
+    const std::wstring_view sinkDescription(description);
     ComPtr<IMMDevice> monitor;
     for (UINT i = 0; i < count; ++i) {
         ComPtr<IMMDevice> device;
@@ -411,7 +411,7 @@ ComPtr<IMMDevice> linuxMonitor(const wchar_t* description) {
         PROPVARIANT label{};
         const auto result = properties->GetValue(PKEY_Device_FriendlyName, &label);
         const auto matches = SUCCEEDED(result) && label.vt == VT_LPWSTR && label.pwszVal &&
-            std::wstring_view(label.pwszVal).find(expected) != std::wstring_view::npos;
+            std::wstring_view(label.pwszVal).find(sinkDescription) != std::wstring_view::npos;
         PropVariantClear(&label);
         if (matches) {
             if (monitor) return {};
